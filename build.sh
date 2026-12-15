@@ -28,7 +28,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - --identifier gi.masa.clipit "$APP"
+IDENTITY="${CODESIGN_IDENTITY:-Apple Development: Simon Ordish (756DZEG6H9)}"
+codesign --force --sign "$IDENTITY" --identifier gi.masa.clipit "$APP"
 
 if [ "${1:-}" = "install" ]; then
     mkdir -p "$HOME/Applications"
