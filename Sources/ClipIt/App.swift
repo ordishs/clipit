@@ -1,0 +1,116 @@
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var store: ClipStore!
+    private var monitor: ClipboardMonitor!
+    private var controller: PanelController!
+    private var hotKey: HotKey?
+    private var statusItem: NSStatusItem!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        store = ClipStore(directory: support.appendingPathComponent("ClipIt", isDirectory: true))
+
+        monitor = ClipboardMonitor { [weak self] candidate in
+            guard let self else { return }
+            let app = NSWorkspace.shared.frontmostApplication
+            let isSelf = app?.bundleIdentifier == Bundle.main.bundleIdentifier
+            self.store.add(candidate, sourceBundleID: isSelf ? nil : app?.bundleIdentifier, sourceName: isSelf ? nil : app?.localizedName)
+        }
+        monitor.poll()
+        monitor.start()
+
+        controller = PanelController(store: store, monitor: monitor)
+
+        hotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey) { [weak self] in
+            self?.controller.toggle()
+        }
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "ClipIt")
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+
+        if hotKey == nil {
+            let alert = NSAlert()
+            alert.messageText = "Shift-Command-V is unavailable"
+            alert.informativeText = "Another app already uses this shortcut. Quit it or change its shortcut, then relaunch ClipIt."
+            alert.runModal()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        controller.show()
+        return false
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let show = menu.addItem(withTitle: "Show Clipboard History", action: #selector(showHistory), keyEquivalent: "v")
+        show.keyEquivalentModifierMask = [.command, .shift]
+        show.target = self
+
+        menu.addItem(.separator())
+
+        let login = menu.addItem(withTitle: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+        login.target = self
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+
+        if !AXIsProcessTrusted() {
+            let access = menu.addItem(withTitle: "Grant Accessibility Access to Paste…", action: #selector(requestAccess), keyEquivalent: "")
+            access.target = self
+        }
+
+        let clear = menu.addItem(withTitle: "Clear History", action: #selector(clearHistory), keyEquivalent: "")
+        clear.target = self
+
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit ClipIt", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func showHistory() {
+        controller.show()
+    }
+
+    @objc private func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+    }
+
+    @objc private func requestAccess() {
+        AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    @objc private func clearHistory() {
+        let alert = NSAlert()
+        alert.messageText = "Clear all clipboard history?"
+        alert.addButton(withTitle: "Clear")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { store.clear() }
+    }
+}
+
+@main
+struct ClipItMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}

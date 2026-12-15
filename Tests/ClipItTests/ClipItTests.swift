@@ -1,0 +1,272 @@
+import AppKit
+import XCTest
+@testable import ClipIt
+
+final class StoreTests: XCTestCase {
+    var dir: URL!
+
+    override func setUp() {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func text(_ s: String, rtf: Data? = nil) -> ClipCandidate {
+        ClipCandidate(kind: .text, text: s, rtf: rtf)
+    }
+
+    func testNewestFirst() {
+        let store = ClipStore(directory: dir)
+        store.add(text("one"), sourceBundleID: nil, sourceName: nil)
+        store.add(text("two"), sourceBundleID: nil, sourceName: nil)
+        XCTAssertEqual(store.items.map(\.text), ["two", "one"])
+    }
+
+    func testDuplicateMovesToTopWithoutGrowing() {
+        let store = ClipStore(directory: dir)
+        store.add(text("a"), sourceBundleID: nil, sourceName: nil)
+        store.add(text("b"), sourceBundleID: nil, sourceName: nil)
+        store.add(text("a"), sourceBundleID: "x.y", sourceName: "Y")
+        XCTAssertEqual(store.items.map(\.text), ["a", "b"])
+        XCTAssertEqual(store.items[0].sourceName, "Y")
+    }
+
+    func testLimitEvictsOldestAndDeletesItsBlobs() throws {
+        let store = ClipStore(directory: dir, limit: 2)
+        store.add(text("old", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil)
+        let oldFile = try XCTUnwrap(store.items[0].rtfFile)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.blobURL(oldFile).path))
+        store.add(text("mid"), sourceBundleID: nil, sourceName: nil)
+        store.add(text("new"), sourceBundleID: nil, sourceName: nil)
+        XCTAssertEqual(store.items.map(\.text), ["new", "mid"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.blobURL(oldFile).path))
+    }
+
+    func testPersistenceRoundTrip() throws {
+        let store = ClipStore(directory: dir)
+        let png = Data([1, 2, 3, 4])
+        store.add(ClipCandidate(kind: .image, png: png, width: 10, height: 20), sourceBundleID: "a.b", sourceName: "AB")
+        store.add(text("hello", rtf: Data("r".utf8)), sourceBundleID: nil, sourceName: nil)
+
+        let reloaded = ClipStore(directory: dir)
+        XCTAssertEqual(reloaded.items, store.items)
+        let image = try XCTUnwrap(reloaded.items.last)
+        XCTAssertEqual(try Data(contentsOf: reloaded.blobURL(try XCTUnwrap(image.imageFile))), png)
+        XCTAssertEqual(image.width, 10)
+        XCTAssertTrue(reloaded.items[0].isFormatted)
+    }
+
+    func testDeleteAndClear() {
+        let store = ClipStore(directory: dir)
+        store.add(text("a"), sourceBundleID: nil, sourceName: nil)
+        let b = store.add(text("b"), sourceBundleID: nil, sourceName: nil)!
+        store.delete(b.id)
+        XCTAssertEqual(store.items.map(\.text), ["a"])
+        store.clear()
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(ClipStore(directory: dir).items.isEmpty)
+    }
+
+    func testSearchAndFilter() {
+        let store = ClipStore(directory: dir)
+        store.add(text("Hello World"), sourceBundleID: nil, sourceName: "Slack")
+        store.add(ClipCandidate(kind: .link, text: "https://example.com"), sourceBundleID: nil, sourceName: "Safari")
+        store.add(ClipCandidate(kind: .image, png: Data([9]), width: 1, height: 1), sourceBundleID: nil, sourceName: nil)
+
+        XCTAssertEqual(store.results(matching: "world", filter: .all).count, 1)
+        XCTAssertEqual(store.results(matching: "safari", filter: .all).first?.kind, .link)
+        XCTAssertEqual(store.results(matching: "", filter: .links).count, 1)
+        XCTAssertEqual(store.results(matching: "", filter: .images).count, 1)
+        XCTAssertEqual(store.results(matching: "", filter: .text).count, 1)
+        XCTAssertEqual(store.results(matching: "", filter: .all).count, 3)
+        XCTAssertTrue(store.results(matching: "world", filter: .links).isEmpty)
+        XCTAssertTrue(store.results(matching: "zzz", filter: .all).isEmpty)
+    }
+}
+
+final class ClassifierTests: XCTestCase {
+    func testLinks() {
+        XCTAssertTrue(TextClassifier.isLink("https://claude.ai/artifact/3gd?sk=1"))
+        XCTAssertTrue(TextClassifier.isLink("  http://a.com \n"))
+        XCTAssertTrue(TextClassifier.isLink("mailto:a@b.com"))
+        XCTAssertFalse(TextClassifier.isLink("see https://a.com"))
+        XCTAssertFalse(TextClassifier.isLink("hello"))
+        XCTAssertFalse(TextClassifier.isLink("https://"))
+        XCTAssertFalse(TextClassifier.isLink("file:///etc/passwd"))
+        XCTAssertFalse(TextClassifier.isLink(""))
+    }
+
+    func testWordCount() {
+        XCTAssertEqual(TextClassifier.wordCount("BTW - here’s the\nwork"), 5)
+        XCTAssertEqual(TextClassifier.wordCount(""), 0)
+    }
+
+    func testTitles() {
+        var item = ClipItem(id: UUID(), kind: .text, text: "\n  first line  \nsecond", date: Date(), fingerprint: "")
+        XCTAssertEqual(item.title, "first line")
+        item.kind = .files
+        item.text = "/a/b/c.txt\n/a/d.txt"
+        XCTAssertEqual(item.title, "c.txt +1")
+        item.kind = .image
+        item.width = 800
+        item.height = 600
+        XCTAssertEqual(item.title, "Image 800×600")
+    }
+}
+
+final class PasteboardTests: XCTestCase {
+    var pb: NSPasteboard!
+    var dir: URL!
+
+    override func setUp() {
+        pb = NSPasteboard(name: NSPasteboard.Name("clipit.test.\(UUID().uuidString)"))
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+    }
+
+    override func tearDown() {
+        pb.releaseGlobally()
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private func pngData() -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 7, pixelsHigh: 5, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    func testReadsPlainText() {
+        pb.clearContents()
+        pb.setString("hello there", forType: .string)
+        let c = PasteboardReader.read(pb)
+        XCTAssertEqual(c?.kind, .text)
+        XCTAssertEqual(c?.text, "hello there")
+        XCTAssertNil(c?.rtf)
+    }
+
+    func testReadsLinkAndFormatting() {
+        pb.clearContents()
+        pb.setString("https://example.com/x", forType: .string)
+        pb.setData(Data("rtfdata".utf8), forType: .rtf)
+        let c = PasteboardReader.read(pb)
+        XCTAssertEqual(c?.kind, .link)
+        XCTAssertEqual(c?.rtf, Data("rtfdata".utf8))
+    }
+
+    func testReadsImageWithDimensions() {
+        pb.clearContents()
+        pb.setData(pngData(), forType: .png)
+        let c = PasteboardReader.read(pb)
+        XCTAssertEqual(c?.kind, .image)
+        XCTAssertEqual(c?.width, 7)
+        XCTAssertEqual(c?.height, 5)
+    }
+
+    func testConvertsTiffToPng() {
+        pb.clearContents()
+        let tiff = NSBitmapImageRep(data: pngData())!.tiffRepresentation!
+        pb.setData(tiff, forType: .tiff)
+        let c = PasteboardReader.read(pb)
+        XCTAssertEqual(c?.kind, .image)
+        XCTAssertEqual(c?.png?.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
+    }
+
+    func testReadsFiles() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f1 = dir.appendingPathComponent("a.txt")
+        let f2 = dir.appendingPathComponent("b.txt")
+        try "x".write(to: f1, atomically: true, encoding: .utf8)
+        try "y".write(to: f2, atomically: true, encoding: .utf8)
+        pb.clearContents()
+        pb.writeObjects([f1 as NSURL, f2 as NSURL])
+        let c = PasteboardReader.read(pb)
+        XCTAssertEqual(c?.kind, .files)
+        XCTAssertEqual(c?.text?.split(separator: "\n").count, 2)
+    }
+
+    func testSkipsConcealedAndBlank() {
+        pb.clearContents()
+        pb.setString("s3cret", forType: .string)
+        pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        XCTAssertNil(PasteboardReader.read(pb))
+
+        pb.clearContents()
+        pb.setString("  \n\t ", forType: .string)
+        XCTAssertNil(PasteboardReader.read(pb))
+    }
+
+    func testWriterRoundTripsTextImageFiles() throws {
+        let store = ClipStore(directory: dir)
+
+        let t = try XCTUnwrap(store.add(ClipCandidate(kind: .text, text: "round", rtf: Data("rtf".utf8), html: Data("<b>h</b>".utf8)), sourceBundleID: nil, sourceName: nil))
+        XCTAssertTrue(PasteboardWriter.write(t, store: store, to: pb))
+        XCTAssertEqual(pb.string(forType: .string), "round")
+        XCTAssertEqual(pb.data(forType: .rtf), Data("rtf".utf8))
+        XCTAssertEqual(pb.data(forType: .html), Data("<b>h</b>".utf8))
+
+        let png = pngData()
+        let i = try XCTUnwrap(store.add(ClipCandidate(kind: .image, png: png, width: 7, height: 5), sourceBundleID: nil, sourceName: nil))
+        XCTAssertTrue(PasteboardWriter.write(i, store: store, to: pb))
+        XCTAssertEqual(pb.data(forType: .png), png)
+
+        let f = try XCTUnwrap(store.add(ClipCandidate(kind: .files, text: "/tmp/one.txt\n/tmp/two.txt"), sourceBundleID: nil, sourceName: nil))
+        XCTAssertTrue(PasteboardWriter.write(f, store: store, to: pb))
+        let urls = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+        XCTAssertEqual(urls?.map(\.path), ["/tmp/one.txt", "/tmp/two.txt"])
+    }
+
+    func testMonitorCapturesChangesOnlyOnce() {
+        var captured: [String] = []
+        let monitor = ClipboardMonitor(pasteboard: pb) { captured.append($0.text ?? "") }
+
+        monitor.poll()
+        XCTAssertTrue(captured.isEmpty)
+
+        pb.clearContents()
+        pb.setString("first", forType: .string)
+        monitor.poll()
+        monitor.poll()
+        XCTAssertEqual(captured, ["first"])
+
+        pb.clearContents()
+        pb.setString("ours", forType: .string)
+        monitor.skipCurrentContents()
+        monitor.poll()
+        XCTAssertEqual(captured, ["first"])
+    }
+}
+
+final class PanelModelTests: XCTestCase {
+    func testNavigationSelectionAndDelete() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ClipStore(directory: dir)
+        for s in ["a", "b", "c"] { store.add(ClipCandidate(kind: .text, text: s), sourceBundleID: nil, sourceName: nil) }
+
+        let model = PanelModel(store: store, targetAppName: "X")
+        XCTAssertEqual(model.selected?.text, "c")
+        model.move(1)
+        XCTAssertEqual(model.selected?.text, "b")
+        model.move(10)
+        XCTAssertEqual(model.selected?.text, "a")
+        model.move(-10)
+        XCTAssertEqual(model.selected?.text, "c")
+
+        model.query = "b"
+        XCTAssertEqual(model.results.map(\.text), ["b"])
+        XCTAssertEqual(model.selected?.text, "b")
+
+        model.query = ""
+        XCTAssertEqual(model.selected?.text, "b")
+        model.deleteSelected()
+        XCTAssertEqual(model.results.map(\.text), ["c", "a"])
+        XCTAssertEqual(model.selected?.text, "a")
+
+        var pasted: String?
+        model.onPaste = { pasted = $0.text }
+        model.pasteSelected()
+        XCTAssertEqual(pasted, "a")
+        XCTAssertEqual(model.sections.map(\.title), ["Today"])
+    }
+}

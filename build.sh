@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+swift build -c release
+BIN="$(swift build -c release --show-bin-path)/ClipIt"
+APP="build/ClipIt.app"
+
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cp "$BIN" "$APP/Contents/MacOS/ClipIt"
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>ClipIt</string>
+    <key>CFBundleIdentifier</key><string>gi.masa.clipit</string>
+    <key>CFBundleName</key><string>ClipIt</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+codesign --force --sign - --identifier gi.masa.clipit "$APP"
+
+if [ "${1:-}" = "install" ]; then
+    mkdir -p "$HOME/Applications"
+    rm -rf "$HOME/Applications/ClipIt.app"
+    cp -R "$APP" "$HOME/Applications/ClipIt.app"
+    echo "Installed to $HOME/Applications/ClipIt.app"
+fi
