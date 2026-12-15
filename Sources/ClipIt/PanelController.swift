@@ -115,8 +115,7 @@ final class PanelController {
 
         guard AXIsProcessTrusted() else {
             NSLog("ClipIt: Accessibility access missing, item left on clipboard")
-            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            AXIsProcessTrustedWithOptions(options)
+            requestAccessibilityAccess()
             return
         }
 
