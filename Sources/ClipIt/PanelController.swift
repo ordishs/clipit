@@ -114,19 +114,20 @@ final class PanelController {
         monitor.skipCurrentContents()
 
         guard AXIsProcessTrusted() else {
+            NSLog("ClipIt: Accessibility access missing, item left on clipboard")
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             AXIsProcessTrustedWithOptions(options)
             return
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            let source = CGEventSource(stateID: .combinedSessionState)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            let source = CGEventSource(stateID: .hidSystemState)
             let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
             let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
             down?.flags = .maskCommand
             up?.flags = .maskCommand
-            down?.post(tap: .cgAnnotatedSessionEventTap)
-            up?.post(tap: .cgAnnotatedSessionEventTap)
+            down?.post(tap: .cghidEventTap)
+            up?.post(tap: .cghidEventTap)
         }
     }
 }
