@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+VERSION="${VERSION:-1.0.0}"
 
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/ClipIt"
@@ -22,8 +23,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>gi.masa.clipit</string>
     <key>CFBundleName</key><string>ClipIt</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+    <key>CFBundleVersion</key><string>${VERSION}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
@@ -31,8 +32,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-IDENTITY="${CODESIGN_IDENTITY:-Apple Development: Simon Ordish (756DZEG6H9)}"
-codesign --force --sign "$IDENTITY" --identifier gi.masa.clipit "$APP"
+IDENTITY="${CODESIGN_IDENTITY:-Developer ID Application: Simon Ordish (83K7DKZ4B9)}"
+TIMESTAMP="--timestamp=none"
+[ -n "${RELEASE:-}" ] && TIMESTAMP="--timestamp"
+codesign --force --options runtime $TIMESTAMP --sign "$IDENTITY" --identifier gi.masa.clipit "$APP"
 
 if [ "${1:-}" = "install" ]; then
     mkdir -p "$HOME/Applications"
