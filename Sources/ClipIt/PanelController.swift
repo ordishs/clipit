@@ -39,6 +39,7 @@ final class PanelController {
     private var panel: FloatingPanel?
     private var model: PanelModel?
     private var keyMonitor: Any?
+    private var returnHeld = false
 
     init(store: ClipStore, monitor: ClipboardMonitor) {
         self.store = store
@@ -74,7 +75,7 @@ final class PanelController {
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
 
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             self?.handle(event) ?? event
         }
     }
@@ -82,6 +83,7 @@ final class PanelController {
     func hide() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        returnHeld = false
         panel?.onResign = nil
         panel?.orderOut(nil)
         panel = nil
@@ -91,6 +93,15 @@ final class PanelController {
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard let panel, panel.isKeyWindow, let model else { return event }
 
+        if event.type == .keyUp {
+            guard event.keyCode == 36 || event.keyCode == 76, returnHeld else { return event }
+
+            returnHeld = false
+            model.pasteSelected()
+
+            return nil
+        }
+
         switch event.keyCode {
         case 125:
             model.move(1)
@@ -98,7 +109,7 @@ final class PanelController {
             model.move(-1)
         case 36, 76:
             if let text = panel.firstResponder as? NSTextView, text.hasMarkedText() { return event }
-            model.pasteSelected()
+            returnHeld = true
         case 53:
             hide()
         case 51 where event.modifierFlags.contains(.command):
