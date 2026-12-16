@@ -334,20 +334,88 @@ final class PasteboardTests: XCTestCase {
         var captured: [String] = []
         let monitor = ClipboardMonitor(pasteboard: pb) { captured.append($0.text ?? "") }
 
+        func settle() {
+            let done = expectation(description: "drained")
+            monitor.drain { done.fulfill() }
+            wait(for: [done], timeout: 5)
+        }
+
         monitor.poll()
+        settle()
         XCTAssertTrue(captured.isEmpty)
 
         pb.clearContents()
         pb.setString("first", forType: .string)
         monitor.poll()
         monitor.poll()
+        settle()
         XCTAssertEqual(captured, ["first"])
 
         pb.clearContents()
         pb.setString("ours", forType: .string)
         monitor.skipCurrentContents()
         monitor.poll()
+        settle()
         XCTAssertEqual(captured, ["first"])
+    }
+
+    func testMonitorReadsOffTheMainThreadAndDeliversOnIt() {
+        var readOnMain: Bool?
+        var deliveredOnMain: Bool?
+        let monitor = ClipboardMonitor(
+            pasteboard: pb,
+            reader: { pasteboard in
+                readOnMain = Thread.isMainThread
+                return PasteboardReader.read(pasteboard)
+            },
+            onCapture: { _ in deliveredOnMain = Thread.isMainThread }
+        )
+
+        pb.clearContents()
+        pb.setData(NSBitmapImageRep(data: pngData())!.tiffRepresentation!, forType: .tiff)
+        monitor.poll()
+
+        let done = expectation(description: "drained")
+        monitor.drain { done.fulfill() }
+        wait(for: [done], timeout: 5)
+
+        XCTAssertEqual(readOnMain, false)
+        XCTAssertEqual(deliveredOnMain, true)
+    }
+
+    func testMonitorDropsAReadThatWasOvertakenByANewCopy() {
+        var captured: [String] = []
+        var overtaken = false
+        let monitor = ClipboardMonitor(
+            pasteboard: pb,
+            reader: { pasteboard in
+                let candidate = PasteboardReader.read(pasteboard)
+                if !overtaken {
+                    overtaken = true
+                    DispatchQueue.main.sync {
+                        pasteboard.clearContents()
+                        pasteboard.setString("newer", forType: .string)
+                    }
+                }
+                return candidate
+            },
+            onCapture: { captured.append($0.text ?? "") }
+        )
+
+        pb.clearContents()
+        pb.setString("older", forType: .string)
+        monitor.poll()
+
+        let done = expectation(description: "drained")
+        monitor.drain { done.fulfill() }
+        wait(for: [done], timeout: 5)
+        XCTAssertTrue(captured.isEmpty)
+
+        monitor.poll()
+        let again = expectation(description: "drained again")
+        monitor.drain { again.fulfill() }
+        wait(for: [again], timeout: 5)
+        XCTAssertEqual(captured, ["newer"])
     }
 }
 

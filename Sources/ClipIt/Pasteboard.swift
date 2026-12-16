@@ -81,12 +81,19 @@ enum PasteboardWriter {
 
 final class ClipboardMonitor {
     private let pasteboard: NSPasteboard
+    private let reader: (NSPasteboard) -> ClipCandidate?
     private let onCapture: (ClipCandidate) -> Void
+    private let readQueue = DispatchQueue(label: "gi.masa.clipit.pasteboard-reader", qos: .userInitiated)
     private var timer: Timer?
     private var lastChangeCount: Int
 
-    init(pasteboard: NSPasteboard = .general, onCapture: @escaping (ClipCandidate) -> Void) {
+    init(
+        pasteboard: NSPasteboard = .general,
+        reader: @escaping (NSPasteboard) -> ClipCandidate? = { PasteboardReader.read($0) },
+        onCapture: @escaping (ClipCandidate) -> Void
+    ) {
         self.pasteboard = pasteboard
+        self.reader = reader
         self.onCapture = onCapture
         self.lastChangeCount = pasteboard.changeCount
     }
@@ -101,11 +108,24 @@ final class ClipboardMonitor {
     }
 
     func poll() {
-        guard pasteboard.changeCount != lastChangeCount else { return }
-        lastChangeCount = pasteboard.changeCount
+        let count = pasteboard.changeCount
+        guard count != lastChangeCount else { return }
+        lastChangeCount = count
 
-        if let candidate = PasteboardReader.read(pasteboard) {
-            onCapture(candidate)
+        let pasteboard = self.pasteboard
+        let reader = self.reader
+
+        readQueue.async { [weak self] in
+            guard let candidate = reader(pasteboard) else { return }
+
+            DispatchQueue.main.async {
+                guard let self, pasteboard.changeCount == count else { return }
+                self.onCapture(candidate)
+            }
         }
+    }
+
+    func drain(_ completion: @escaping () -> Void) {
+        readQueue.async { DispatchQueue.main.async(execute: completion) }
     }
 }
