@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import ClipIt
 
@@ -302,6 +303,28 @@ final class PasteboardTests: XCTestCase {
         monitor.skipCurrentContents()
         monitor.poll()
         XCTAssertEqual(captured, ["first"])
+    }
+}
+
+final class KeyboardLayoutTests: XCTestCase {
+    private func layoutData(_ id: String) throws -> Data {
+        let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+        let list = try XCTUnwrap(TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])
+        let source = try XCTUnwrap(list.first, "layout \(id) not installed")
+        return try XCTUnwrap(KeyboardLayout.layoutData(of: source))
+    }
+
+    func testVKeyOnUS() throws {
+        XCTAssertEqual(KeyboardLayout.keyCode(for: "v", layoutData: try layoutData("com.apple.keylayout.US")), kVK_ANSI_V)
+    }
+
+    func testVKeyOnDvorakIsThePhysicalPeriodKey() throws {
+        XCTAssertEqual(KeyboardLayout.keyCode(for: "v", layoutData: try layoutData("com.apple.keylayout.Dvorak")), kVK_ANSI_Period)
+    }
+
+    func testMissingLayoutAndUnknownCharacter() throws {
+        XCTAssertNil(KeyboardLayout.keyCode(for: "v", layoutData: nil))
+        XCTAssertNil(KeyboardLayout.keyCode(for: "€", layoutData: try layoutData("com.apple.keylayout.US")))
     }
 }
 

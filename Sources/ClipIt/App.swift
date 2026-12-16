@@ -24,8 +24,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         controller = PanelController(store: store, monitor: monitor)
 
-        hotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: cmdKey | shiftKey) { [weak self] in
-            self?.controller.toggle()
+        registerHotKey()
+
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.registerHotKey()
         }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -39,6 +44,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.messageText = "Shift-Command-V is unavailable"
             alert.informativeText = "Another app already uses this shortcut. Quit it or change its shortcut, then relaunch ClipIt."
             alert.runModal()
+        }
+    }
+
+    private func registerHotKey() {
+        hotKey = nil
+        let code = KeyboardLayout.keyCode(for: "v", fallback: kVK_ANSI_V)
+        hotKey = HotKey(keyCode: code, modifiers: cmdKey | shiftKey) { [weak self] in
+            self?.controller.toggle()
         }
     }
 

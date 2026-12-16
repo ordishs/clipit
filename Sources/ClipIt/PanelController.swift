@@ -1,5 +1,6 @@
 import ApplicationServices
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 final class FloatingPanel: NSPanel {
@@ -120,9 +121,10 @@ final class PanelController {
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            let key = CGKeyCode(KeyboardLayout.keyCode(for: "v", fallback: kVK_ANSI_V))
             let source = CGEventSource(stateID: .hidSystemState)
-            let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true)
-            let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
+            let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true)
+            let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
             down?.flags = .maskCommand
             up?.flags = .maskCommand
             down?.post(tap: .cghidEventTap)
