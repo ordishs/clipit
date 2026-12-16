@@ -14,7 +14,20 @@ final class ClipStore: ObservableObject {
     init(directory: URL, limit: Int = 500) {
         self.directory = directory
         self.limit = limit
+        excludeFromBackup()
         load()
+    }
+
+    private func excludeFromBackup() {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var url = directory
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
+        } catch {
+            report("Could not exclude history from backups: \(error.localizedDescription)")
+        }
     }
 
     func blobURL(_ name: String) -> URL {
