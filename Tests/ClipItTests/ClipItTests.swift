@@ -209,6 +209,37 @@ final class PasteboardTests: XCTestCase {
         XCTAssertEqual(c?.png?.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
     }
 
+    func testSkipsOversizedText() {
+        pb.clearContents()
+        pb.setString(String(repeating: "a", count: 101), forType: .string)
+        XCTAssertNil(PasteboardReader.read(pb, maxTextBytes: 100))
+        XCTAssertEqual(PasteboardReader.read(pb, maxTextBytes: 101)?.text?.count, 101)
+    }
+
+    func testDropsOversizedFormattingButKeepsText() {
+        pb.clearContents()
+        pb.setString("small", forType: .string)
+        pb.setData(Data(count: 101), forType: .rtf)
+        pb.setData(Data(count: 50), forType: .html)
+        let c = PasteboardReader.read(pb, maxTextBytes: 100)
+        XCTAssertEqual(c?.text, "small")
+        XCTAssertNil(c?.rtf)
+        XCTAssertEqual(c?.html?.count, 50)
+    }
+
+    func testSkipsOversizedImages() {
+        let png = pngData()
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        XCTAssertNil(PasteboardReader.read(pb, maxImageBytes: png.count - 1))
+        XCTAssertEqual(PasteboardReader.read(pb, maxImageBytes: png.count)?.kind, .image)
+
+        pb.clearContents()
+        pb.setData(NSBitmapImageRep(data: png)!.tiffRepresentation!, forType: .tiff)
+        XCTAssertNil(PasteboardReader.read(pb, maxImageBytes: 10))
+        XCTAssertEqual(PasteboardReader.read(pb)?.kind, .image)
+    }
+
     func testReadsFiles() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let f1 = dir.appendingPathComponent("a.txt")

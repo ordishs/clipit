@@ -7,7 +7,14 @@ enum PasteboardReader {
         "com.agilebits.onepassword",
     ]
 
-    static func read(_ pasteboard: NSPasteboard) -> ClipCandidate? {
+    static let defaultMaxTextBytes = 5_000_000
+    static let defaultMaxImageBytes = 20_000_000
+
+    static func read(
+        _ pasteboard: NSPasteboard,
+        maxTextBytes: Int = defaultMaxTextBytes,
+        maxImageBytes: Int = defaultMaxImageBytes
+    ) -> ClipCandidate? {
         let types = Set((pasteboard.types ?? []).map(\.rawValue))
         if !types.isDisjoint(with: concealedTypes) { return nil }
 
@@ -18,15 +25,17 @@ enum PasteboardReader {
 
         if let string = pasteboard.string(forType: .string),
            !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if string.utf8.count > maxTextBytes { return nil }
+
             return ClipCandidate(
                 kind: TextClassifier.isLink(string) ? .link : .text,
                 text: string,
-                rtf: pasteboard.data(forType: .rtf),
-                html: pasteboard.data(forType: .html)
+                rtf: pasteboard.data(forType: .rtf).flatMap { $0.count <= maxTextBytes ? $0 : nil },
+                html: pasteboard.data(forType: .html).flatMap { $0.count <= maxTextBytes ? $0 : nil }
             )
         }
 
-        if let png = pngData(from: pasteboard) {
+        if let png = pngData(from: pasteboard, maxBytes: maxImageBytes) {
             let rep = NSBitmapImageRep(data: png)
             return ClipCandidate(kind: .image, png: png, width: rep?.pixelsWide, height: rep?.pixelsHigh)
         }
@@ -34,10 +43,11 @@ enum PasteboardReader {
         return nil
     }
 
-    private static func pngData(from pasteboard: NSPasteboard) -> Data? {
-        if let png = pasteboard.data(forType: .png) { return png }
+    private static func pngData(from pasteboard: NSPasteboard, maxBytes: Int) -> Data? {
+        if let png = pasteboard.data(forType: .png) { return png.count <= maxBytes ? png : nil }
         guard let tiff = pasteboard.data(forType: .tiff) else { return nil }
-        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        guard let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
+        return png.count <= maxBytes ? png : nil
     }
 }
 
