@@ -46,11 +46,16 @@ final class PanelModel: ObservableObject {
 
     var selected: ClipItem? { results.first { $0.id == selection } }
 
-    var sections: [DaySection] {
-        let calendar = Calendar.current
+    static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .full
         formatter.timeStyle = .none
+        return formatter
+    }()
+
+    var sections: [DaySection] {
+        let calendar = Calendar.current
+        let formatter = Self.dayFormatter
 
         var order: [String] = []
         var grouped: [String: [ClipItem]] = [:]

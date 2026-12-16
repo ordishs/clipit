@@ -373,6 +373,21 @@ final class KeyboardLayoutTests: XCTestCase {
     }
 }
 
+final class SectionTitleTests: XCTestCase {
+    func testOlderItemsGetFullDateTitlesAndFormatterIsShared() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ClipStore(directory: dir)
+        let old = Date(timeIntervalSince1970: 1_577_880_000)
+        store.add(ClipCandidate(kind: .text, text: "old"), sourceBundleID: nil, sourceName: nil, date: old)
+        store.add(ClipCandidate(kind: .text, text: "new"), sourceBundleID: nil, sourceName: nil)
+
+        let model = PanelModel(store: store, targetAppName: "")
+        XCTAssertEqual(model.sections.map(\.title), ["Today", PanelModel.dayFormatter.string(from: old)])
+        XCTAssertTrue(PanelModel.dayFormatter === PanelModel.dayFormatter)
+    }
+}
+
 final class PreviewCacheTests: XCTestCase {
     func testImageIsLoadedOnceAndServedFromCache() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")

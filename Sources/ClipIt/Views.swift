@@ -155,11 +155,16 @@ struct HistoryView: View {
         }
     }
 
-    private func info(for item: ClipItem) -> some View {
+    private static let copiedFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .medium
         formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
+
+    private func info(for item: ClipItem) -> some View {
+        let formatter = Self.copiedFormatter
 
         var rows: [(String, String)] = []
         if let source = item.sourceName { rows.append(("Source", source)) }
