@@ -21,8 +21,7 @@ spctl --assess --type execute --verbose build/ClipIt.app
 ditto -c -k --keepParent build/ClipIt.app "$ZIP"
 SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
 
-CASK="$TAP_DIR/Casks/clipit.rb"
-mkdir -p "$TAP_DIR/Casks"
+CASK="build/clipit.rb"
 cat > "$CASK" <<CASK
 cask "clipit" do
   version "$VERSION"
@@ -46,10 +45,24 @@ echo "sha256: $SHA"
 echo "cask:   $CASK"
 
 if [ "$PUBLISH" = "--publish" ]; then
-    git tag "v$VERSION"
+    git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null || git tag "v$VERSION"
     git push origin master "v$VERSION"
-    gh release create "v$VERSION" "$ZIP" --repo ordishs/clipit --title "v$VERSION" --notes "ClipIt $VERSION"
+
+    if gh release view "v$VERSION" --repo ordishs/clipit >/dev/null 2>&1; then
+        gh release upload "v$VERSION" "$ZIP" --repo ordishs/clipit --clobber
+    else
+        gh release create "v$VERSION" "$ZIP" --repo ordishs/clipit --title "v$VERSION" --notes "ClipIt $VERSION"
+    fi
+
+    mkdir -p "$TAP_DIR/Casks"
+    cp "$CASK" "$TAP_DIR/Casks/clipit.rb"
     git -C "$TAP_DIR" add Casks/clipit.rb
-    git -C "$TAP_DIR" commit -q -m "clipit $VERSION"
+
+    if git -C "$TAP_DIR" diff --cached --quiet; then
+        echo "tap already up to date"
+    else
+        git -C "$TAP_DIR" commit -q -m "clipit $VERSION"
+    fi
+
     git -C "$TAP_DIR" push
 fi
