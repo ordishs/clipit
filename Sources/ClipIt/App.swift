@@ -60,8 +60,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
+    static func menuTitle(version: String?) -> String {
+        guard let version, !version.isEmpty else { return "ClipIt" }
+        return "ClipIt \(version)"
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let heading = menu.addItem(withTitle: Self.menuTitle(version: version), action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(.separator())
 
         let show = menu.addItem(withTitle: "Show Clipboard History", action: #selector(showHistory), keyEquivalent: "v")
         show.keyEquivalentModifierMask = [.command, .shift]

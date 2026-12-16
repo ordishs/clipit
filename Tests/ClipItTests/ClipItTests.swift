@@ -441,6 +441,14 @@ final class KeyboardLayoutTests: XCTestCase {
     }
 }
 
+final class MenuTitleTests: XCTestCase {
+    func testTitleIncludesVersionWhenKnown() {
+        XCTAssertEqual(AppDelegate.menuTitle(version: "1.2.3"), "ClipIt 1.2.3")
+        XCTAssertEqual(AppDelegate.menuTitle(version: nil), "ClipIt")
+        XCTAssertEqual(AppDelegate.menuTitle(version: ""), "ClipIt")
+    }
+}
+
 final class ErrorSurfaceTests: XCTestCase {
     func testPanelShowsStoreErrorUntilDismissed() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
