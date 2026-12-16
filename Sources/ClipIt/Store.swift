@@ -114,7 +114,37 @@ final class ClipStore: ObservableObject {
             let decoder = JSONDecoder()
             items = try decoder.decode([ClipItem].self, from: Data(contentsOf: indexURL))
         } catch {
-            report("Could not read history: \(error.localizedDescription)")
+            quarantineIndex()
+            report("Could not read history, kept a copy as history.json.bad: \(error.localizedDescription)")
+            return
+        }
+
+        removeOrphanBlobs()
+    }
+
+    private var quarantineURL: URL { directory.appendingPathComponent("history.json.bad") }
+
+    private func quarantineIndex() {
+        let manager = FileManager.default
+        try? manager.removeItem(at: quarantineURL)
+
+        do {
+            try manager.moveItem(at: indexURL, to: quarantineURL)
+        } catch {
+            report("Could not set aside damaged history: \(error.localizedDescription)")
+        }
+    }
+
+    private func removeOrphanBlobs() {
+        let referenced = Set(items.flatMap { [$0.imageFile, $0.rtfFile, $0.htmlFile] }.compactMap { $0 })
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: blobDirectory.path)) ?? []
+
+        for name in names where !referenced.contains(name) {
+            do {
+                try FileManager.default.removeItem(at: blobURL(name))
+            } catch {
+                report("Could not remove orphan \(name): \(error.localizedDescription)")
+            }
         }
     }
 

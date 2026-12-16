@@ -58,6 +58,43 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(reloaded.items[0].isFormatted)
     }
 
+    func testDamagedHistoryIsKeptAsBadFileAndNotOverwritten() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let damaged = Data("{ not json".utf8)
+        try damaged.write(to: dir.appendingPathComponent("history.json"))
+
+        let store = ClipStore(directory: dir)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertNotNil(store.lastError)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("history.json.bad")), damaged)
+
+        store.add(text("fresh"), sourceBundleID: nil, sourceName: nil)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("history.json.bad")), damaged)
+        XCTAssertEqual(ClipStore(directory: dir).items.map(\.text), ["fresh"])
+    }
+
+    func testHistoryWithMissingRequiredFieldIsQuarantined() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("[{\"id\":\"nope\"}]".utf8).write(to: dir.appendingPathComponent("history.json"))
+
+        let store = ClipStore(directory: dir)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("history.json.bad").path))
+    }
+
+    func testLoadRemovesOnlyUnreferencedBlobs() throws {
+        let store = ClipStore(directory: dir)
+        store.add(text("kept", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil)
+        let keptFile = try XCTUnwrap(store.items[0].rtfFile)
+        let orphan = store.blobURL("orphan.png")
+        try Data([1]).write(to: orphan)
+
+        let reloaded = ClipStore(directory: dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reloaded.blobURL(keptFile).path))
+        XCTAssertEqual(reloaded.items.count, 1)
+    }
+
     func testDeleteAndClear() {
         let store = ClipStore(directory: dir)
         store.add(text("a"), sourceBundleID: nil, sourceName: nil)
