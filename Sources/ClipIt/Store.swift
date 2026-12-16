@@ -8,14 +8,23 @@ final class ClipStore: ObservableObject {
     let directory: URL
     let limit: Int
 
+    private var database: Database?
+    private var keepUnreferencedBlobs = false
+
     private var blobDirectory: URL { directory.appendingPathComponent("blobs", isDirectory: true) }
-    private var indexURL: URL { directory.appendingPathComponent("history.json") }
+    private var databaseURL: URL { directory.appendingPathComponent("history.db") }
+    private var legacyIndexURL: URL { directory.appendingPathComponent("history.json") }
+
+    private static let columns = "id, kind, text, image_file, rtf_file, html_file, width, height, source_bundle_id, source_name, date, fingerprint"
 
     init(directory: URL, limit: Int = 500) {
         self.directory = directory
         self.limit = limit
         excludeFromBackup()
-        load()
+        openDatabase()
+        importLegacyIndex()
+
+        if !keepUnreferencedBlobs { removeOrphanBlobs() }
     }
 
     private func excludeFromBackup() {
@@ -50,6 +59,11 @@ final class ClipStore: ObservableObject {
             date: date, fingerprint: fingerprint
         )
 
+        guard let database else {
+            report("Could not store clipboard item: history database is unavailable")
+            return nil
+        }
+
         do {
             try FileManager.default.createDirectory(at: blobDirectory, withIntermediateDirectories: true)
             if let png = candidate.png {
@@ -70,35 +84,59 @@ final class ClipStore: ObservableObject {
             return nil
         }
 
-        var replaced: ClipItem?
-        if let index = items.firstIndex(where: { $0.fingerprint == fingerprint }) {
-            replaced = items.remove(at: index)
+        let replaced = items.first { $0.fingerprint == fingerprint }
+        var updated = items.filter { $0.fingerprint != fingerprint }
+        updated.insert(item, at: 0)
+        let evicted = Array(updated.dropFirst(limit))
+        updated = Array(updated.prefix(limit))
+
+        do {
+            try database.transaction {
+                try database.execute("DELETE FROM items WHERE fingerprint = ?", [.text(fingerprint)])
+                try insert(item, into: database, ignoreConflicts: false)
+                for old in evicted {
+                    try database.execute("DELETE FROM items WHERE id = ?", [.text(old.id.uuidString)])
+                }
+            }
+        } catch {
+            removeBlobs(of: item)
+            report("Could not store clipboard item: \(error.localizedDescription)")
+            return nil
         }
 
-        items.insert(item, at: 0)
-
-        while items.count > limit {
-            removeBlobs(of: items.removeLast())
-        }
-
-        if save(), let replaced {
-            removeBlobs(of: replaced)
-        }
+        items = updated
+        if let replaced { removeBlobs(of: replaced) }
+        evicted.forEach(removeBlobs(of:))
 
         return item
     }
 
     func delete(_ id: UUID) {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = items.firstIndex(where: { $0.id == id }), let database else { return }
+
+        do {
+            try database.execute("DELETE FROM items WHERE id = ?", [.text(id.uuidString)])
+        } catch {
+            report("Could not delete item: \(error.localizedDescription)")
+            return
+        }
+
         removeBlobs(of: items[index])
         items.remove(at: index)
-        save()
     }
 
     func clear() {
+        guard let database else { return }
+
+        do {
+            try database.execute("DELETE FROM items")
+        } catch {
+            report("Could not clear history: \(error.localizedDescription)")
+            return
+        }
+
         items.forEach(removeBlobs(of:))
         items.removeAll()
-        save()
     }
 
     func results(matching query: String, filter: ClipFilter) -> [ClipItem] {
@@ -127,31 +165,121 @@ final class ClipStore: ObservableObject {
         }
     }
 
-    private func load() {
-        guard FileManager.default.fileExists(atPath: indexURL.path) else { return }
-
+    private func openDatabase() {
         do {
-            let decoder = JSONDecoder()
-            items = try decoder.decode([ClipItem].self, from: Data(contentsOf: indexURL))
+            database = try openAndLoad()
         } catch {
-            quarantineIndex()
+            quarantineDatabase()
+            keepUnreferencedBlobs = true
+            report("Could not read history, kept a copy as history.db.bad: \(error.localizedDescription)")
+
+            do {
+                database = try openAndLoad()
+            } catch {
+                database = nil
+                report("History database is unavailable: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func openAndLoad() throws -> Database {
+        let database = try Database(path: databaseURL.path)
+        try database.execute("PRAGMA journal_mode = WAL")
+        try database.execute("""
+            CREATE TABLE IF NOT EXISTS items (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                text TEXT,
+                image_file TEXT,
+                rtf_file TEXT,
+                html_file TEXT,
+                width INTEGER,
+                height INTEGER,
+                source_bundle_id TEXT,
+                source_name TEXT,
+                date REAL NOT NULL,
+                fingerprint TEXT NOT NULL UNIQUE
+            )
+            """)
+        items = try loadItems(from: database)
+        return database
+    }
+
+    private func loadItems(from database: Database) throws -> [ClipItem] {
+        try database.query("SELECT \(Self.columns) FROM items ORDER BY seq DESC") { row in
+            guard let idString = row.text(0), let id = UUID(uuidString: idString),
+                  let kindName = row.text(1), let kind = ClipKind(rawValue: kindName),
+                  let fingerprint = row.text(11) else { return nil }
+
+            return ClipItem(
+                id: id, kind: kind, text: row.text(2),
+                imageFile: row.text(3), rtfFile: row.text(4), htmlFile: row.text(5),
+                width: row.int(6), height: row.int(7),
+                sourceBundleID: row.text(8), sourceName: row.text(9),
+                date: Date(timeIntervalSinceReferenceDate: row.real(10)), fingerprint: fingerprint
+            )
+        }
+    }
+
+    private func insert(_ item: ClipItem, into database: Database, ignoreConflicts: Bool) throws {
+        try database.execute(
+            "INSERT \(ignoreConflicts ? "OR IGNORE " : "")INTO items (\(Self.columns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                .text(item.id.uuidString), .text(item.kind.rawValue), SQLValue(item.text),
+                SQLValue(item.imageFile), SQLValue(item.rtfFile), SQLValue(item.htmlFile),
+                SQLValue(item.width), SQLValue(item.height),
+                SQLValue(item.sourceBundleID), SQLValue(item.sourceName),
+                .real(item.date.timeIntervalSinceReferenceDate), .text(item.fingerprint),
+            ]
+        )
+    }
+
+    private func importLegacyIndex() {
+        guard FileManager.default.fileExists(atPath: legacyIndexURL.path), let database else { return }
+
+        let legacy: [ClipItem]
+        do {
+            legacy = try JSONDecoder().decode([ClipItem].self, from: Data(contentsOf: legacyIndexURL))
+        } catch {
+            moveAside(legacyIndexURL, to: directory.appendingPathComponent("history.json.bad"))
+            keepUnreferencedBlobs = true
             report("Could not read history, kept a copy as history.json.bad: \(error.localizedDescription)")
             return
         }
 
-        removeOrphanBlobs()
+        do {
+            try database.transaction {
+                for item in legacy.reversed() {
+                    try insert(item, into: database, ignoreConflicts: true)
+                }
+            }
+            items = try loadItems(from: database)
+        } catch {
+            keepUnreferencedBlobs = true
+            report("Could not import history.json, it stays in place: \(error.localizedDescription)")
+            return
+        }
+
+        moveAside(legacyIndexURL, to: directory.appendingPathComponent("history.json.migrated"))
     }
 
-    private var quarantineURL: URL { directory.appendingPathComponent("history.json.bad") }
+    private func quarantineDatabase() {
+        for suffix in ["", "-wal", "-shm"] {
+            let source = directory.appendingPathComponent("history.db\(suffix)")
+            guard FileManager.default.fileExists(atPath: source.path) else { continue }
+            moveAside(source, to: directory.appendingPathComponent("history.db.bad\(suffix)"))
+        }
+    }
 
-    private func quarantineIndex() {
+    private func moveAside(_ source: URL, to destination: URL) {
         let manager = FileManager.default
-        try? manager.removeItem(at: quarantineURL)
+        try? manager.removeItem(at: destination)
 
         do {
-            try manager.moveItem(at: indexURL, to: quarantineURL)
+            try manager.moveItem(at: source, to: destination)
         } catch {
-            report("Could not set aside damaged history: \(error.localizedDescription)")
+            report("Could not move \(source.lastPathComponent) aside: \(error.localizedDescription)")
         }
     }
 
@@ -165,19 +293,6 @@ final class ClipStore: ObservableObject {
             } catch {
                 report("Could not remove orphan \(name): \(error.localizedDescription)")
             }
-        }
-    }
-
-    @discardableResult
-    private func save() -> Bool {
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            try encoder.encode(items).write(to: indexURL, options: .atomic)
-            return true
-        } catch {
-            report("Could not save history: \(error.localizedDescription)")
-            return false
         }
     }
 

@@ -85,6 +85,88 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(reloaded.items[0].isFormatted)
     }
 
+    func testLegacyJSONIsImportedOnceInOrderAndSetAside() throws {
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("blobs"), withIntermediateDirectories: true)
+        let newest = ClipItem(id: UUID(), kind: .text, text: "newest", rtfFile: "r.rtf", sourceName: "Src", date: Date(timeIntervalSince1970: 3000), fingerprint: "f3")
+        let middle = ClipItem(id: UUID(), kind: .image, imageFile: "i.png", width: 5, height: 6, date: Date(timeIntervalSince1970: 2000), fingerprint: "f2")
+        let oldest = ClipItem(id: UUID(), kind: .link, text: "https://a.com", sourceBundleID: "x.y", date: Date(timeIntervalSince1970: 1000), fingerprint: "f1")
+        try Data("rtf".utf8).write(to: dir.appendingPathComponent("blobs/r.rtf"))
+        try Data([1]).write(to: dir.appendingPathComponent("blobs/i.png"))
+        try JSONEncoder().encode([newest, middle, oldest]).write(to: dir.appendingPathComponent("history.json"))
+
+        let store = ClipStore(directory: dir)
+        XCTAssertEqual(store.items, [newest, middle, oldest])
+        XCTAssertNil(store.lastError)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("history.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("history.json.migrated").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.blobURL("r.rtf").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.blobURL("i.png").path))
+
+        XCTAssertEqual(ClipStore(directory: dir).items, [newest, middle, oldest])
+    }
+
+    func testDamagedDatabaseIsKeptAsBadFileAndStoreStartsFresh() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let garbage = Data(repeating: 0x41, count: 4096)
+        try garbage.write(to: dir.appendingPathComponent("history.db"))
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("blobs"), withIntermediateDirectories: true)
+        try Data([1]).write(to: dir.appendingPathComponent("blobs/keep.png"))
+
+        let store = ClipStore(directory: dir)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(store.lastError).contains("history.db.bad"))
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("history.db.bad")), garbage)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.blobURL("keep.png").path))
+
+        store.add(text("fresh"), sourceBundleID: nil, sourceName: nil)
+        XCTAssertEqual(ClipStore(directory: dir).items.map(\.text), ["fresh"])
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("history.db.bad")), garbage)
+    }
+
+    func testAllFieldsAndOrderSurviveReload() throws {
+        let store = ClipStore(directory: dir)
+        store.add(ClipCandidate(kind: .text, text: "older", rtf: Data("r".utf8), html: Data("<i>".utf8)), sourceBundleID: "a.b", sourceName: "AB", date: Date(timeIntervalSince1970: 5000))
+        store.add(ClipCandidate(kind: .image, png: Data([7]), width: 3, height: 4), sourceBundleID: nil, sourceName: nil, date: Date(timeIntervalSince1970: 1000))
+
+        let reloaded = ClipStore(directory: dir)
+        XCTAssertEqual(reloaded.items, store.items)
+        XCTAssertEqual(reloaded.items.map(\.kind), [.image, .text])
+        XCTAssertEqual(reloaded.items[1].htmlFile.map { $0.hasSuffix(".html") }, true)
+        XCTAssertEqual(reloaded.items[0].width, 3)
+    }
+
+    func testEvictionAndRecopyPersistAcrossReload() {
+        let store = ClipStore(directory: dir, limit: 3)
+        for s in ["a", "b", "c", "d"] { store.add(text(s), sourceBundleID: nil, sourceName: nil) }
+        store.add(text("b"), sourceBundleID: nil, sourceName: nil)
+        XCTAssertEqual(store.items.map(\.text), ["b", "d", "c"])
+        XCTAssertEqual(ClipStore(directory: dir, limit: 3).items.map(\.text), ["b", "d", "c"])
+    }
+
+    func testTransactionRollsBackOnError() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let db = try Database(path: dir.appendingPathComponent("t.db").path)
+        try db.execute("CREATE TABLE t (v TEXT UNIQUE)")
+
+        XCTAssertThrowsError(try db.transaction {
+            try db.execute("INSERT INTO t VALUES (?)", [.text("one")])
+            try db.execute("INSERT INTO t VALUES (?)", [.text("one")])
+        })
+        XCTAssertEqual(try db.query("SELECT v FROM t") { $0.text(0) }, [])
+
+        try db.transaction { try db.execute("INSERT INTO t VALUES (?)", [.text("ok")]) }
+        XCTAssertEqual(try db.query("SELECT v FROM t") { $0.text(0) }, ["ok"])
+    }
+
+    func testTextWithQuotesUnicodeAndNulBoundaryIsStoredExactly() {
+        let nasty = "it's \"quoted\"; DROP TABLE items; -- 日本語 🎉\nline2"
+        let store = ClipStore(directory: dir)
+        store.add(text(nasty), sourceBundleID: nil, sourceName: "O'Brien")
+        let reloaded = ClipStore(directory: dir)
+        XCTAssertEqual(reloaded.items.first?.text, nasty)
+        XCTAssertEqual(reloaded.items.first?.sourceName, "O'Brien")
+    }
+
     func testHistoryFolderIsExcludedFromBackups() throws {
         _ = ClipStore(directory: dir)
         let values = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey])
