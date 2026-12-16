@@ -199,8 +199,17 @@ struct HistoryView: View {
 
     private var footer: some View {
         HStack {
-            Image(systemName: "doc.on.clipboard").foregroundStyle(.secondary)
-            Text("Clipboard History").foregroundStyle(.secondary)
+            if let message = model.errorMessage {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(message).foregroundStyle(.orange).lineLimit(1).truncationMode(.tail).help(message)
+                Button { model.dismissError() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Dismiss")
+            } else {
+                Image(systemName: "doc.on.clipboard").foregroundStyle(.secondary)
+                Text("Clipboard History").foregroundStyle(.secondary)
+            }
             Spacer()
             if model.selected != nil {
                 Text("Delete").foregroundStyle(.secondary)

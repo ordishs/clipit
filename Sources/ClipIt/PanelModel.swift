@@ -12,6 +12,7 @@ final class PanelModel: ObservableObject {
     @Published var filter: ClipFilter = .all
     @Published var selection: UUID?
     @Published private(set) var results: [ClipItem] = []
+    @Published private(set) var errorMessage: String?
 
     let store: ClipStore
     let targetAppName: String
@@ -32,6 +33,14 @@ final class PanelModel: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+
+        store.$lastError
+            .sink { [weak self] message in self?.errorMessage = message }
+            .store(in: &cancellables)
+    }
+
+    func dismissError() {
+        store.dismissError()
     }
 
     private let imageCache = NSCache<NSString, NSImage>()

@@ -373,6 +373,30 @@ final class KeyboardLayoutTests: XCTestCase {
     }
 }
 
+final class ErrorSurfaceTests: XCTestCase {
+    func testPanelShowsStoreErrorUntilDismissed() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("garbage".utf8).write(to: dir.appendingPathComponent("history.json"))
+
+        let store = ClipStore(directory: dir)
+        let model = PanelModel(store: store, targetAppName: "")
+        let message = try XCTUnwrap(model.errorMessage)
+        XCTAssertTrue(message.contains("history.json.bad"))
+
+        model.dismissError()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertNil(store.lastError)
+    }
+
+    func testNoErrorOnCleanStore() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertNil(PanelModel(store: ClipStore(directory: dir), targetAppName: "").errorMessage)
+    }
+}
+
 final class SectionTitleTests: XCTestCase {
     func testOlderItemsGetFullDateTitlesAndFormatterIsShared() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")

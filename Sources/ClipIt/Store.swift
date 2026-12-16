@@ -30,6 +30,10 @@ final class ClipStore: ObservableObject {
         }
     }
 
+    func dismissError() {
+        lastError = nil
+    }
+
     func blobURL(_ name: String) -> URL {
         blobDirectory.appendingPathComponent(name)
     }
