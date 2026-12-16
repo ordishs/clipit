@@ -34,6 +34,16 @@ final class PanelModel: ObservableObject {
             .store(in: &cancellables)
     }
 
+    private let imageCache = NSCache<NSString, NSImage>()
+
+    func image(for item: ClipItem) -> NSImage? {
+        guard let name = item.imageFile else { return nil }
+        if let hit = imageCache.object(forKey: name as NSString) { return hit }
+        guard let image = NSImage(contentsOf: store.blobURL(name)) else { return nil }
+        imageCache.setObject(image, forKey: name as NSString)
+        return image
+    }
+
     var selected: ClipItem? { results.first { $0.id == selection } }
 
     var sections: [DaySection] {

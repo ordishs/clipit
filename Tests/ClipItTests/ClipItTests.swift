@@ -373,6 +373,28 @@ final class KeyboardLayoutTests: XCTestCase {
     }
 }
 
+final class PreviewCacheTests: XCTestCase {
+    func testImageIsLoadedOnceAndServedFromCache() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ClipStore(directory: dir)
+
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 3, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let png = rep.representation(using: .png, properties: [:])!
+        let item = try XCTUnwrap(store.add(ClipCandidate(kind: .image, png: png, width: 4, height: 3), sourceBundleID: nil, sourceName: nil))
+
+        let model = PanelModel(store: store, targetAppName: "")
+        let first = try XCTUnwrap(model.image(for: item))
+        try FileManager.default.removeItem(at: store.blobURL(try XCTUnwrap(item.imageFile)))
+        let second = try XCTUnwrap(model.image(for: item))
+        XCTAssertTrue(first === second)
+
+        let text = ClipItem(id: UUID(), kind: .text, text: "t", date: Date(), fingerprint: "x")
+        XCTAssertNil(model.image(for: text))
+    }
+}
+
 final class PanelModelTests: XCTestCase {
     func testNavigationSelectionAndDelete() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")

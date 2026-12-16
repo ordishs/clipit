@@ -145,7 +145,7 @@ struct HistoryView: View {
     private func content(for item: ClipItem) -> some View {
         switch item.kind {
         case .image:
-            if let name = item.imageFile, let image = NSImage(contentsOf: model.store.blobURL(name)) {
+            if let image = model.image(for: item) {
                 Image(nsImage: image).resizable().scaledToFit()
             }
         case .files, .text, .link:
