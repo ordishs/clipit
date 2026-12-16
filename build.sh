@@ -34,7 +34,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-IDENTITY="${CODESIGN_IDENTITY:-Developer ID Application: Simon Ordish (83K7DKZ4B9)}"
+if [ -n "${RELEASE:-}" ]; then
+    IDENTITY="${CODESIGN_IDENTITY:-Developer ID Application: Simon Ordish (83K7DKZ4B9)}"
+else
+    IDENTITY="${CODESIGN_IDENTITY:--}"
+fi
 TIMESTAMP="--timestamp=none"
 [ -n "${RELEASE:-}" ] && TIMESTAMP="--timestamp"
 codesign --force --options runtime $TIMESTAMP --sign "$IDENTITY" --identifier gi.masa.clipit "$APP"
