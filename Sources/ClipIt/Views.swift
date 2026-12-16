@@ -13,6 +13,19 @@ enum IconCache {
     }
 }
 
+final class WindowDragView: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+}
+
+struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> WindowDragView { WindowDragView() }
+    func updateNSView(_ view: WindowDragView, context: Context) {}
+}
+
 struct ItemIcon: View {
     let item: ClipItem
 
@@ -79,6 +92,7 @@ struct HistoryView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
+        .background(WindowDragArea())
     }
 
     private var list: some View {
@@ -221,6 +235,7 @@ struct HistoryView: View {
         .font(.system(size: 13))
         .padding(.horizontal, 18)
         .frame(height: 44)
+        .background(WindowDragArea())
     }
 
     private func keycap(_ label: String) -> some View {

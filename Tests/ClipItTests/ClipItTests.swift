@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 import XCTest
 @testable import ClipIt
 
@@ -539,6 +540,41 @@ final class FloatingPanelTests: XCTestCase {
         XCTAssertTrue(panel.canBecomeKey)
         XCTAssertFalse(panel.canBecomeMain)
         XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+    }
+}
+
+@MainActor
+final class DragAreaTests: XCTestCase {
+    private func makePanel() -> (FloatingPanel, NSView, NSSize) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
+        let model = PanelModel(store: ClipStore(directory: dir), targetAppName: "")
+        let host = NSHostingView(rootView: HistoryView(model: model))
+        let size = host.fittingSize
+        let panel = FloatingPanel.make(content: host, size: size)
+        host.layoutSubtreeIfNeeded()
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return (panel, host, size)
+    }
+
+    private func hit(_ host: NSView, x: CGFloat, yFromTop: CGFloat, height: CGFloat) -> NSView? {
+        let y = host.isFlipped ? yFromTop : height - yFromTop
+        let point = host.convert(NSPoint(x: x, y: y), to: host.superview)
+        return host.hitTest(point)
+    }
+
+    func testEmptyHeaderAndFooterSpaceDragsTheWindow() {
+        let (panel, host, size) = makePanel()
+        XCTAssertTrue(WindowDragView().mouseDownCanMoveWindow)
+
+        let header = hit(host, x: size.width / 2, yFromTop: 4, height: size.height)
+        XCTAssertTrue(header is WindowDragView, "header hit: \(String(describing: header))")
+
+        let footer = hit(host, x: size.width / 2, yFromTop: size.height - 22, height: size.height)
+        XCTAssertTrue(footer is WindowDragView, "footer hit: \(String(describing: footer))")
+
+        let list = hit(host, x: 100, yFromTop: 300, height: size.height)
+        XCTAssertFalse(list is WindowDragView)
+        _ = panel
     }
 }
 
