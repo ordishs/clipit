@@ -531,6 +531,17 @@ final class MenuTitleTests: XCTestCase {
     }
 }
 
+final class FloatingPanelTests: XCTestCase {
+    func testPanelIsMovableByItsBackgroundAndStillFloats() {
+        let panel = FloatingPanel.make(content: NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 80)), size: NSSize(width: 100, height: 80))
+        XCTAssertTrue(panel.isMovableByWindowBackground)
+        XCTAssertEqual(panel.level, .floating)
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertFalse(panel.canBecomeMain)
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+    }
+}
+
 final class LoginItemTextTests: XCTestCase {
     func testFailureTextKeepsTheSystemReasonAndSaysWhatToDo() {
         let error = NSError(domain: "SMAppServiceErrorDomain", code: 1, userInfo: [NSLocalizedDescriptionKey: "Operation not permitted"])

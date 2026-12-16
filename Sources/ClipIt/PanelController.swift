@@ -13,6 +13,24 @@ final class FloatingPanel: NSPanel {
         super.resignKey()
         onResign?()
     }
+
+    static func make(content: NSView, size: NSSize) -> FloatingPanel {
+        let panel = FloatingPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.contentView = content
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+        panel.isMovableByWindowBackground = true
+        return panel
+    }
 }
 
 final class PanelController {
@@ -45,19 +63,7 @@ final class PanelController {
         let host = NSHostingView(rootView: HistoryView(model: model))
         let size = host.fittingSize
 
-        let panel = FloatingPanel(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.contentView = host
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isReleasedWhenClosed = false
+        let panel = FloatingPanel.make(content: host, size: size)
         panel.onResign = { [weak self] in self?.hide() }
 
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
