@@ -35,6 +35,36 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.items[0].sourceName, "Y")
     }
 
+    func testMoveToTopReordersRefreshesDateAndPersists() throws {
+        let store = ClipStore(directory: dir)
+        let old = Date(timeIntervalSince1970: 1000)
+        let now = Date(timeIntervalSince1970: 5000)
+        store.add(text("a"), sourceBundleID: nil, sourceName: nil, date: old)
+        store.add(text("b"), sourceBundleID: nil, sourceName: nil, date: old)
+        store.add(text("c"), sourceBundleID: nil, sourceName: nil, date: old)
+        let target = try XCTUnwrap(store.items.first { $0.text == "a" })
+
+        store.moveToTop(target.id, date: now)
+
+        XCTAssertEqual(store.items.map(\.text), ["a", "c", "b"])
+        XCTAssertEqual(store.items[0].date, now)
+        XCTAssertEqual(store.items[1].date, old)
+
+        let reloaded = ClipStore(directory: dir)
+        XCTAssertEqual(reloaded.items.map(\.text), ["a", "c", "b"])
+        XCTAssertEqual(reloaded.items[0].date, now)
+    }
+
+    func testMoveToTopOfUnknownItemChangesNothing() {
+        let store = ClipStore(directory: dir)
+        store.add(text("a"), sourceBundleID: nil, sourceName: nil)
+        store.add(text("b"), sourceBundleID: nil, sourceName: nil)
+
+        store.moveToTop(UUID())
+
+        XCTAssertEqual(store.items.map(\.text), ["b", "a"])
+    }
+
     func testFailedRecopyKeepsTheOriginalEntryAndItsBlobs() throws {
         let store = ClipStore(directory: dir)
         store.add(text("same", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil)

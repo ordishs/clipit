@@ -130,6 +130,7 @@ final class PanelController {
         }
 
         monitor.skipCurrentContents()
+        store.moveToTop(item.id)
 
         guard AXIsProcessTrusted() else {
             NSLog("ClipIt: Accessibility access missing, item left on clipboard")

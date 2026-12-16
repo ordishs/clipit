@@ -111,6 +111,24 @@ final class ClipStore: ObservableObject {
         return item
     }
 
+    func moveToTop(_ id: UUID, date: Date = Date()) {
+        guard let index = items.firstIndex(where: { $0.id == id }), let database else { return }
+
+        do {
+            try database.execute(
+                "UPDATE items SET seq = (SELECT MAX(seq) + 1 FROM items), date = ? WHERE id = ?",
+                [.real(date.timeIntervalSinceReferenceDate), .text(id.uuidString)]
+            )
+        } catch {
+            report("Could not move item to top: \(error.localizedDescription)")
+            return
+        }
+
+        var item = items.remove(at: index)
+        item.date = date
+        items.insert(item, at: 0)
+    }
+
     func delete(_ id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }), let database else { return }
 
