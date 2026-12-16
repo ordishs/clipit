@@ -99,16 +99,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.show()
     }
 
+    static func loginItemFailureText(_ error: Error) -> String {
+        """
+        \(error.localizedDescription)
+
+        macOS refused the change. Open System Settings > General > Login Items, \
+        remove any old ClipIt entry, then add ClipIt with the + button.
+        """
+    }
+
     @objc private func toggleLogin() {
+        let service = SMAppService.mainApp
+
         do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
+            if service.status == .enabled {
+                try service.unregister()
             } else {
-                try SMAppService.mainApp.register()
+                try service.register()
             }
         } catch {
-            let alert = NSAlert(error: error)
-            alert.runModal()
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Could not change Launch at Login"
+            alert.informativeText = Self.loginItemFailureText(error)
+            alert.addButton(withTitle: "Open Login Items Settings")
+            alert.addButton(withTitle: "OK")
+            if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+            return
+        }
+
+        if service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
         }
     }
 

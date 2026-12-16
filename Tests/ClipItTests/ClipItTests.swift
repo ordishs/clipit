@@ -531,6 +531,16 @@ final class MenuTitleTests: XCTestCase {
     }
 }
 
+final class LoginItemTextTests: XCTestCase {
+    func testFailureTextKeepsTheSystemReasonAndSaysWhatToDo() {
+        let error = NSError(domain: "SMAppServiceErrorDomain", code: 1, userInfo: [NSLocalizedDescriptionKey: "Operation not permitted"])
+        let text = AppDelegate.loginItemFailureText(error)
+        XCTAssertTrue(text.hasPrefix("Operation not permitted"))
+        XCTAssertTrue(text.contains("System Settings > General > Login Items"))
+        XCTAssertTrue(text.contains("+ button"))
+    }
+}
+
 final class ErrorSurfaceTests: XCTestCase {
     func testPanelShowsStoreErrorUntilDismissed() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clipit-\(UUID().uuidString)")
