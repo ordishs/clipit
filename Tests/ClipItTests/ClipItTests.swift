@@ -34,6 +34,32 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.items[0].sourceName, "Y")
     }
 
+    func testFailedRecopyKeepsTheOriginalEntryAndItsBlobs() throws {
+        let store = ClipStore(directory: dir)
+        store.add(text("same", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil)
+        let original = try XCTUnwrap(store.items.first)
+        let blobs = dir.appendingPathComponent("blobs")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: blobs.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: blobs.path) }
+
+        XCTAssertNil(store.add(text("same", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil))
+        XCTAssertEqual(store.items, [original])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.blobURL(try XCTUnwrap(original.rtfFile)).path))
+        XCTAssertEqual(ClipStore(directory: dir).items, [original])
+    }
+
+    func testRecopyRemovesTheOldBlobsAfterTheNewOnesExist() throws {
+        let store = ClipStore(directory: dir)
+        store.add(text("same", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil)
+        let oldFile = try XCTUnwrap(store.items[0].rtfFile)
+
+        let fresh = try XCTUnwrap(store.add(text("same", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil))
+        XCTAssertEqual(store.items.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.blobURL(oldFile).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.blobURL(try XCTUnwrap(fresh.rtfFile)).path))
+    }
+
     func testLimitEvictsOldestAndDeletesItsBlobs() throws {
         let store = ClipStore(directory: dir, limit: 2)
         store.add(text("old", rtf: Data("rtf".utf8)), sourceBundleID: nil, sourceName: nil)

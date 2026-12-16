@@ -38,11 +38,6 @@ final class ClipStore: ObservableObject {
     func add(_ candidate: ClipCandidate, sourceBundleID: String?, sourceName: String?, date: Date = Date()) -> ClipItem? {
         let fingerprint = candidate.fingerprint
 
-        if let index = items.firstIndex(where: { $0.fingerprint == fingerprint }) {
-            removeBlobs(of: items[index])
-            items.remove(at: index)
-        }
-
         let id = UUID()
         var item = ClipItem(
             id: id, kind: candidate.kind, text: candidate.text,
@@ -71,13 +66,21 @@ final class ClipStore: ObservableObject {
             return nil
         }
 
+        var replaced: ClipItem?
+        if let index = items.firstIndex(where: { $0.fingerprint == fingerprint }) {
+            replaced = items.remove(at: index)
+        }
+
         items.insert(item, at: 0)
 
         while items.count > limit {
             removeBlobs(of: items.removeLast())
         }
 
-        save()
+        if save(), let replaced {
+            removeBlobs(of: replaced)
+        }
+
         return item
     }
 
@@ -161,13 +164,16 @@ final class ClipStore: ObservableObject {
         }
     }
 
-    private func save() {
+    @discardableResult
+    private func save() -> Bool {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             try encoder.encode(items).write(to: indexURL, options: .atomic)
+            return true
         } catch {
             report("Could not save history: \(error.localizedDescription)")
+            return false
         }
     }
 
